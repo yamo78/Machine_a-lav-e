@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machines à laver</title>
+<meta name="claude:search" content="Calendrier de réservation des machines à laver d'une résidence. On touche une case jour et heure pour réserver une machine pendant une heure, ou pour annuler. Grille de la semaine façon agenda, bleue et blanche, avec les créneaux pris et les siens en jaune.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#1747c9">
+<meta name="apple-mobile-web-app-title" content="Laverie">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: pratique, calme, rassurant.
+   IDEA: l'agenda de la laverie affiché au mur.
+   PICTURE: la grille de la semaine, qu'on touche pour réserver.
+   COLOUR and TYPE: blanc, bleu lessive #1747c9, jaune ticket #ffd84a pour ses créneaux ; Rubik.
+   LAYOUT: bandeau semaine + compteur, puis la grille pleine largeur. */
+:root{color-scheme:light dark;--bg:light-dark(#f7f9ff,#0c1430);--card:light-dark(#fff,#142050);--ink:light-dark(#0f1a3a,#eef2ff);--soft:light-dark(#5b6687,#a9b4d8);--blue:light-dark(#1747c9,#7ea0ff);--on-blue:light-dark(#fff,#0c1430);--line:light-dark(#dde3f3,#26346a);--free:light-dark(#eaf0ff,#1b2a63);--full:light-dark(#d5dbea,#0a1029);--tic:#ffd84a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--blue);color:var(--on-blue);padding:20px max(4vw,12px)}
+h1{font-size:clamp(26px,6vw,36px);line-height:1.05;margin:0 0 12px}
+.week{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.week span{flex:1;font-weight:500;min-width:11em}
+button{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:0;padding:0 16px;cursor:pointer;color:inherit;background:light-dark(#ffffff2e,#0c14302e)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:3px solid var(--tic);outline-offset:2px}
+#count{margin:10px 0 0;font-size:15px}
+main{max-width:980px;margin:0 auto;padding:12px max(2vw,6px) 40px}
+#msg{min-height:1.5em;margin:4px 6px 8px;font-weight:500}
+#msg.err{color:light-dark(#b3261e,#ff8a80)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--soft);margin:0 6px 10px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:5px}
+.grid{display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr));gap:3px}
+.dh{position:sticky;top:0;z-index:1;background:var(--bg);text-align:center;font-size:13px;color:var(--soft);padding:6px 0;line-height:1.2}
+.dh b{display:block;font-size:17px;color:var(--ink)}
+.dh.today b{color:var(--blue)}
+.hr{font-size:13px;color:var(--soft);text-align:right;padding-right:4px;align-self:center;white-space:nowrap}
+.c{min-height:40px;padding:0;border-radius:6px;font-size:13px;background:var(--free);color:var(--blue)}
+.c.full{background:var(--full);color:var(--soft)}
+.c.mine{background:var(--tic);color:#2a2100;font-weight:700}
+.c.past{background:transparent;border:1px dashed var(--line);color:transparent}
+.c.now{box-shadow:inset 0 0 0 2px var(--blue)}
+dialog{border:0;border-radius:14px;padding:22px;max-width:min(92vw,380px);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog p{margin:0 0 18px;font-size:18px}
+dialog .row{display:flex;gap:8px;justify-content:flex-end}
+dialog button{background:var(--free);color:var(--ink)}
+dialog button.go{background:var(--blue);color:var(--on-blue)}
+.setup{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+@media(max-width:600px){.grid{grid-template-columns:34px repeat(7,minmax(0,1fr));gap:2px}.c{font-size:10px;min-height:36px;letter-spacing:-.02em;overflow:hidden}.hr{font-size:11px}.dh{font-size:11px}.dh b{font-size:15px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Machines à laver</h1>
+  <div class="week">
+    <button id="prev" aria-label="Semaine précédente">←</button>
+    <span id="wlabel"></span>
+    <button id="next" aria-label="Semaine suivante">→</button>
+  </div>
+  <p id="count"></p>
+</header>
+<main>
+  <p id="msg" role="status"></p>
+  <div class="legend"><span><i style="background:var(--free)"></i>Libre</span><span><i style="background:var(--tic)"></i>Ta réservation</span><span><i style="background:var(--full)"></i>Complet</span></div>
+  <div class="grid" id="grid"></div>
+</main>
+<dialog id="dlg"><p id="dtext"></p><div class="row"><button id="dno">Retour</button><button id="dyes" class="go"></button></div></dialog>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
+<script>
+{
+  const DAYS = ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+  const LONG = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
+  const $ = id => document.getElementById(id);
+  const hh = h => String(h).padStart(2, '0') + 'h';
+  const fmt = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const { machines, maxPerWeek } = CONFIG;
+  const WEEKS_AHEAD = 3; // la base refuse au-delà de 4 semaines
+  let offset = 0, taken = new Map(), uid = null, sb = null;
+
+  const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+  const monday = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7 + off * 7); return d; };
+  const slot = (mon, day, h) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + day, h);
+
+  async function load() {
+    const mon = monday(offset), next = monday(offset + 1);
+    const { data, error } = await sb.from('reservations').select('start,machine,owner')
+      .gte('start', mon.toISOString()).lt('start', next.toISOString());
+    if (error) return say('Impossible de charger le planning. Vérifie ta connexion.', true);
+    taken = new Map();
+    for (const r of data) {
+      const k = new Date(r.start).getTime();
+      taken.set(k, [...(taken.get(k) || []), r]);
+    }
+    render();
+  }
+
+  function render() {
+    const mon = monday(offset), sun = slot(mon, 6, 0), now = new Date();
+    $('wlabel').textContent = `Semaine du ${fmt(mon)} au ${fmt(sun)}`;
+    $('prev').disabled = offset <= 0;
+    $('next').disabled = offset >= WEEKS_AHEAD;
+    const mineCount = [...taken.values()].flat().filter(r => r.owner === uid).length;
+    $('count').textContent = `Tes réservations cette semaine : ${mineCount} / ${maxPerWeek}`;
+
+    let html = '<div class="dh"></div>' + DAYS.map((n, i) => {
+      const d = slot(mon, i, 0);
+      return `<div class="dh${d.toDateString() === now.toDateString() ? ' today' : ''}">${n}<b>${d.getDate()}</b></div>`;
+    }).join('');
+    for (let h = 0; h < 24; h++) {
+      html += `<div class="hr">${hh(h)}</div>`;
+      for (let d = 0; d < 7; d++) {
+        const t = slot(mon, d, h), list = taken.get(t.getTime()) || [];
+        const end = t.getTime() + 3600e3, past = end <= now, isNow = t <= now && now < end;
+        const mine = list.some(r => r.owner === uid), free = machines - list.length;
+        const cls = mine ? 'mine' : past ? 'past' : free <= 0 ? 'full' : '';
+        const label = mine ? 'Toi' : past ? '' : free <= 0 ? 'Plein' : 'Réserver';
+        const aria = `${LONG[d]} ${t.getDate()} à ${hh(h)} : ${mine ? 'ta réservation' : past ? 'passé' : free <= 0 ? 'complet' : free + ' libre'}`;
+        html += `<button class="c ${cls}${isNow ? ' now' : ''}" data-t="${t.getTime()}" aria-label="${aria}"${past && !mine ? ' disabled' : ''}>${label}</button>`;
+      }
+    }
+    $('grid').innerHTML = html;
+  }
+
+  function ask(text, yes) {
+    return new Promise(res => {
+      $('dtext').textContent = text;
+      $('dyes').textContent = yes;
+      $('dyes').onclick = () => { $('dlg').close(); res(true); };
+      $('dno').onclick = () => { $('dlg').close(); res(false); };
+      $('dlg').onclose = () => res(false);
+      $('dlg').showModal();
+    });
+  }
+
+  async function tap(t) {
+    const d = new Date(t), list = taken.get(t) || [];
+    const when = `${LONG[(d.getDay() + 6) % 7]} ${fmt(d)}, ${hh(d.getHours())} – ${hh((d.getHours() + 1) % 24)}`;
+    const mine = list.find(r => r.owner === uid);
+    if (mine) {
+      if (!await ask(`Annuler ta réservation du ${when} ?`, 'Annuler la réservation')) return;
+      const { error } = await sb.from('reservations').delete().eq('start', d.toISOString()).eq('owner', uid);
+      say(error ? 'Annulation impossible, réessaie.' : 'Réservation annulée.', !!error);
+      return load();
+    }
+    if (list.length >= machines) return say('Ce créneau est complet.', true);
+    if (!await ask(`Réserver une machine le ${when} ?`, 'Réserver')) return;
+    const used = list.map(r => r.machine);
+    const machine = Array.from({ length: machines }, (_, i) => i + 1).find(m => !used.includes(m));
+    const { error } = await sb.from('reservations').insert({ start: d.toISOString(), machine });
+    say(!error ? 'Réservé ! Pense à y aller à l\'heure.'
+      : error.code === '23505' ? 'Quelqu\'un vient de prendre ce créneau, choisis-en un autre.'
+      : error.code === '42501' ? `Tu as déjà ${maxPerWeek} réservations cette semaine (ou le créneau est passé).`
+      : 'Réservation impossible, réessaie.', !!error);
+    load();
+  }
+
+  async function start() {
+    if (!CONFIG.supabaseUrl || !CONFIG.supabaseKey) {
+      $('grid').outerHTML = '<div class="setup">L\'application n\'est pas encore reliée à sa base de données : remplis <b>config.js</b> (voir les instructions dans le fichier).</div>';
+      return;
+    }
+    sb = supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
+    let { data: { session } } = await sb.auth.getSession();
+    if (!session) {
+      const r = await sb.auth.signInAnonymously();
+      if (r.error) return say('Connexion impossible. Réessaie plus tard.', true);
+      session = r.data.session;
+    }
+    uid = session.user.id;
+    await load();
+    const row = document.querySelector('.c.now');
+    if (row) row.scrollIntoView({ block: 'center' });
+  }
+
+  $('prev').onclick = () => { offset--; load(); };
+  $('next').onclick = () => { offset++; load(); };
+  $('grid').onclick = e => { const b = e.target.closest('button.c'); if (b && !b.disabled) tap(+b.dataset.t); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && sb) load(); });
+  setInterval(() => { if (!document.hidden && sb) load(); }, 60e3);
+  start();
+}
+</script>
+</body>
+</html>
