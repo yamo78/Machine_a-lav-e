@@ -16,33 +16,36 @@ SQL
 cat supabase.sql
 cat <<'SQL'
 set role authenticated;
--- lundi prochain 10h30 (aligné sur 1h30), heure de Paris
-create temp table t as select date_trunc('week', now() at time zone 'Europe/Paris') at time zone 'Europe/Paris' + interval '7 days 10 hours 30 minutes' as mon;
+-- lundi prochain 10h00 (créneau valide), heure de Paris
+create temp table t as select date_trunc('week', now() at time zone 'Europe/Paris') at time zone 'Europe/Paris' + interval '7 days 10 hours' as mon;
+create function pg_temp.ins(k text, at timestamptz, m int, n text default 'Ch. 12') returns void language sql as $$ insert into reservations (kind, start, machine, name) values (k, at, m, n) $$;
+create function pg_temp.refused(k text, at timestamptz, m int, n text, why text) returns void language plpgsql as $$
+begin perform pg_temp.ins(k, at, m, n); raise exception 'FAIL: %', why;
+exception when insufficient_privilege or check_violation then null; end $$;
 set test.uid = '00000000-0000-0000-0000-00000000000a';
-insert into reservations (start, machine) select mon, 1 from t;
-insert into reservations (start, machine) select mon + interval '1 day', 1 from t;
+select pg_temp.ins('lavage', mon, 1) from t;
+select pg_temp.ins('lavage', mon + interval '1 day', 1) from t;
+select pg_temp.ins('sechage', mon, 1) from t;                    -- séchage compté à part
+select pg_temp.ins('lavage', mon + interval '1 week', 1) from t; -- autre semaine
+select pg_temp.refused('lavage', mon + interval '2 days', 1, 'Léa', '3e lavage accepté') from t;
+select pg_temp.refused('lavage', mon - interval '14 days', 2, 'Léa', 'passé accepté') from t;
+select pg_temp.refused('sechage', mon + interval '1 hour', 2, 'Léa', 'créneau 11h00 accepté') from t;
+select pg_temp.refused('sechage', mon - interval '4 hours', 2, 'Léa', 'créneau 6h00 accepté') from t;
+select pg_temp.refused('sechage', mon + interval '12 hours', 2, 'Léa', 'créneau 22h00 accepté') from t;
+select pg_temp.refused('sechage', mon + interval '3 hours', 2, '  ', 'nom vide accepté') from t;
+select pg_temp.refused('repassage', mon + interval '3 hours', 2, 'Léa', 'type inconnu accepté') from t;
 do $$ begin
-  begin insert into reservations (start, machine) select mon + interval '2 days', 1 from t; raise exception 'FAIL: 3e réservation acceptée';
-  exception when insufficient_privilege then null; end;
-  begin insert into reservations (start, machine) select mon + interval '1 week', 1 from t;
-  exception when others then raise exception 'FAIL: semaine suivante refusée'; end;
-  begin insert into reservations (start, machine) select mon - interval '14 days', 1 from t; raise exception 'FAIL: passé accepté';
-  exception when insufficient_privilege then null; end;
-  begin insert into reservations (start, machine) select mon + interval '1 hour', 1 from t; raise exception 'FAIL: créneau non aligné accepté';
-  exception when insufficient_privilege then null; end;
-  begin insert into reservations (start, machine, owner) select mon + interval '3 hours', 2, '00000000-0000-0000-0000-00000000000b' from t; raise exception 'FAIL: réservé pour un autre';
+  begin insert into reservations (kind, start, machine, name, owner) select 'sechage', mon + interval '3 hours', 2, 'x', '00000000-0000-0000-0000-00000000000b' from t; raise exception 'FAIL: réservé pour un autre';
   exception when insufficient_privilege then null; end;
 end $$;
 set test.uid = '00000000-0000-0000-0000-00000000000b';
 do $$ begin
-  begin insert into reservations (start, machine) select mon, 1 from t; raise exception 'FAIL: machine prise deux fois';
+  begin perform pg_temp.ins('lavage', (select mon from t), 1); raise exception 'FAIL: machine prise deux fois';
   exception when unique_violation then null; end;
-  begin insert into reservations (start, machine) select mon, 5 from t; raise exception 'FAIL: machine 5 acceptée';
-  exception when check_violation then null; end;
 end $$;
-insert into reservations (start, machine) select mon, 4 from t;
-insert into reservations (start, machine) select mon + interval '90 minutes', 1 from t; -- créneau suivant, 1h30 après
-delete from reservations where owner = '00000000-0000-0000-0000-00000000000a'; -- ne doit rien supprimer (pas à b)
+select pg_temp.refused('lavage', mon, 5, 'Tom', 'machine 5 acceptée') from t;
+select pg_temp.ins('lavage', mon + interval '10 hours 30 minutes', 4, 'Tom') from t; -- 20h30, dernier créneau
+delete from reservations where owner = '00000000-0000-0000-0000-00000000000a'; -- ne doit rien supprimer
 do $$ begin if (select count(*) from reservations) <> 5 then raise exception 'FAIL: suppression chez un autre'; end if; end $$;
 select 'OK';
 SQL

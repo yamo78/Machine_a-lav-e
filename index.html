@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Machines à laver</title>
-<meta name="claude:search" content="Calendrier de réservation des machines à laver d'une résidence. On touche une case jour et heure pour réserver une machine pendant une heure, ou pour annuler. Grille de la semaine façon agenda, bleue et blanche, avec les créneaux pris et les siens en jaune.">
+<title>Laverie</title>
+<meta name="claude:search" content="Calendrier de réservation des lave-linge et sèche-linge d'une résidence. On choisit lave-linge ou sèche-linge, écrit son nom ou numéro de chambre, puis touche un créneau de 1h30 entre 7h et 22h pour réserver ou annuler. Grille de la semaine façon agenda, bleue et blanche, avec ses créneaux en jaune.">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -31,6 +31,13 @@ h1{font-size:clamp(26px,6vw,36px);line-height:1.05;margin:0 0 12px}
 button{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:0;padding:0 16px;cursor:pointer;color:inherit;background:light-dark(#ffffff2e,#0c14302e)}
 button:disabled{opacity:.4;cursor:default}
 button:focus-visible{outline:3px solid var(--tic);outline-offset:2px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{flex:1;max-width:200px;font-weight:500}
+.tabs button[aria-pressed=true]{background:var(--on-blue);color:var(--blue)}
+.who{display:block;font-size:14px;margin-top:12px}
+.who input{display:block;width:100%;max-width:320px;margin-top:4px;font:inherit;font-size:16px;min-height:44px;border:0;border-radius:10px;padding:0 12px;color:#0f1a3a;background:#fff}
+.who input:focus-visible{outline:3px solid var(--tic);outline-offset:2px}
+dialog p{white-space:pre-line}
 #count{margin:10px 0 0;font-size:15px}
 main{max-width:980px;margin:0 auto;padding:12px max(2vw,6px) 40px}
 #msg{min-height:1.5em;margin:4px 6px 8px;font-weight:500}
@@ -59,17 +66,24 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 </head>
 <body>
 <header>
-  <h1>Machines à laver</h1>
+  <h1>Laverie</h1>
+  <div class="tabs" role="group" aria-label="Machine">
+    <button data-k="lavage" aria-pressed="true">Lave-linge</button>
+    <button data-k="sechage" aria-pressed="false">Sèche-linge</button>
+  </div>
   <div class="week">
     <button id="prev" aria-label="Semaine précédente">←</button>
     <span id="wlabel"></span>
     <button id="next" aria-label="Semaine suivante">→</button>
   </div>
+  <label class="who">Ton nom ou n° de chambre
+    <input id="name" maxlength="40" autocomplete="name" placeholder="ex. Léa ou Ch. 112">
+  </label>
   <p id="count"></p>
 </header>
 <main>
   <p id="msg" role="status"></p>
-  <div class="legend"><span><i style="background:var(--free)"></i>Libre</span><span><i style="background:var(--tic)"></i>Ta réservation</span><span><i style="background:var(--full)"></i>Complet</span><span>Un créneau = 1h30 de lave-linge puis 1h30 de sèche-linge</span></div>
+  <div class="legend"><span><i style="background:var(--free)"></i>Libre</span><span><i style="background:var(--tic)"></i>Ta réservation</span><span><i style="background:var(--full)"></i>Complet</span><span>Créneaux de 1h30, de 7h à 22h. Touche un créneau pris pour voir qui l'a réservé.</span></div>
   <div class="grid" id="grid"></div>
 </main>
 <dialog id="dlg"><p id="dtext"></p><div class="row"><button id="dno">Retour</button><button id="dyes" class="go"></button></div></dialog>
@@ -79,29 +93,28 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 {
   const DAYS = ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
   const LONG = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
+  const KIND = { lavage: 'lave-linge', sechage: 'sèche-linge' };
   const $ = id => document.getElementById(id);
-  const SLOT = 90; // minutes : 1h30 de lavage, puis 1h30 de séchage sur le créneau suivant
+  const SLOT = 90, FIRST = 7 * 60, LAST = 22 * 60; // créneaux de 1h30 de 7h à 22h, comme dans supabase.sql
   const hm = d => d.getHours() + 'h' + String(d.getMinutes()).padStart(2, '0');
   const plus = (d, min) => new Date(d.getTime() + min * 60e3);
   const fmt = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   const { machines, maxPerWeek } = CONFIG;
   const WEEKS_AHEAD = 3; // la base refuse au-delà de 4 semaines
-  let offset = 0, taken = new Map(), uid = null, sb = null;
+  let offset = 0, kind = 'lavage', rows = [], uid = null, sb = null;
+  try { $('name').value = localStorage.getItem('laverie-nom') || ''; } catch (e) {}
 
   const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
   const monday = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7 + off * 7); return d; };
   const slot = (mon, day, min) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + day, 0, min);
+  const at = (k, t) => rows.filter(r => r.kind === k && new Date(r.start).getTime() === t);
 
   async function load() {
     const mon = monday(offset), next = monday(offset + 1);
-    const { data, error } = await sb.from('reservations').select('start,machine,owner')
+    const { data, error } = await sb.from('reservations').select('kind,start,machine,name,owner')
       .gte('start', mon.toISOString()).lt('start', next.toISOString());
     if (error) return say('Impossible de charger le planning. Vérifie ta connexion.', true);
-    taken = new Map();
-    for (const r of data) {
-      const k = new Date(r.start).getTime();
-      taken.set(k, [...(taken.get(k) || []), r]);
-    }
+    rows = data;
     render();
   }
 
@@ -110,23 +123,24 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
     $('wlabel').textContent = `Semaine du ${fmt(mon)} au ${fmt(sun)}`;
     $('prev').disabled = offset <= 0;
     $('next').disabled = offset >= WEEKS_AHEAD;
-    const mineCount = [...taken.values()].flat().filter(r => r.owner === uid).length;
-    $('count').textContent = `Tes réservations cette semaine : ${mineCount} / ${maxPerWeek}`;
+    for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.k === kind);
+    const n = k => rows.filter(r => r.owner === uid && r.kind === k).length;
+    $('count').textContent = `Tes réservations cette semaine : ${n('lavage')}/${maxPerWeek} lavages, ${n('sechage')}/${maxPerWeek} séchages`;
 
-    let html = '<div class="dh"></div>' + DAYS.map((n, i) => {
-      const d = slot(mon, i, 0);
-      return `<div class="dh${d.toDateString() === now.toDateString() ? ' today' : ''}">${n}<b>${d.getDate()}</b></div>`;
+    let html = '<div class="dh"></div>' + DAYS.map((d, i) => {
+      const day = slot(mon, i, 0);
+      return `<div class="dh${day.toDateString() === now.toDateString() ? ' today' : ''}">${d}<b>${day.getDate()}</b></div>`;
     }).join('');
-    for (let min = 0; min < 24 * 60; min += SLOT) {
+    for (let min = FIRST; min < LAST; min += SLOT) {
       html += `<div class="hr">${hm(slot(mon, 0, min))}</div>`;
       for (let d = 0; d < 7; d++) {
-        const t = slot(mon, d, min), list = taken.get(t.getTime()) || [];
+        const t = slot(mon, d, min), list = at(kind, t.getTime());
         const end = plus(t, SLOT), past = end <= now, isNow = t <= now && now < end;
         const mine = list.some(r => r.owner === uid), free = machines - list.length;
         const cls = mine ? 'mine' : past ? 'past' : free <= 0 ? 'full' : '';
         const label = mine ? 'Toi' : past ? '' : free <= 0 ? 'Plein' : 'Réserver';
         const aria = `${LONG[d]} ${t.getDate()} à ${hm(t)} : ${mine ? 'ta réservation' : past ? 'passé' : free <= 0 ? 'complet' : free + ' libre'}`;
-        html += `<button class="c ${cls}${isNow ? ' now' : ''}" data-t="${t.getTime()}" aria-label="${aria}"${past && !mine ? ' disabled' : ''}>${label}</button>`;
+        html += `<button class="c ${cls}${isNow ? ' now' : ''}" data-t="${t.getTime()}" aria-label="${aria}"${past && !list.length ? ' disabled' : ''}>${label}</button>`;
       }
     }
     $('grid').innerHTML = html;
@@ -135,7 +149,8 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
   function ask(text, yes) {
     return new Promise(res => {
       $('dtext').textContent = text;
-      $('dyes').textContent = yes;
+      $('dyes').textContent = yes || '';
+      $('dyes').hidden = !yes;
       $('dyes').onclick = () => { $('dlg').close(); res(true); };
       $('dno').onclick = () => { $('dlg').close(); res(false); };
       $('dlg').onclose = () => res(false);
@@ -144,23 +159,26 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
   }
 
   async function tap(t) {
-    const d = new Date(t), list = taken.get(t) || [];
-    const when = `${LONG[(d.getDay() + 6) % 7]} ${fmt(d)} : lavage ${hm(d)} – ${hm(plus(d, SLOT))}, puis séchage ${hm(plus(d, SLOT))} – ${hm(plus(d, 2 * SLOT))}`;
+    const d = new Date(t), list = at(kind, t), k = kind;
+    const when = `${KIND[k]}, ${LONG[(d.getDay() + 6) % 7]} ${fmt(d)}, ${hm(d)} – ${hm(plus(d, SLOT))}`;
+    const who = list.length ? `\n\nDéjà réservé par : ${list.map(r => r.name).join(', ')}` : '';
     const mine = list.find(r => r.owner === uid);
     if (mine) {
-      if (!await ask(`Annuler ta réservation du ${when} ?`, 'Annuler la réservation')) return;
-      const { error } = await sb.from('reservations').delete().eq('start', d.toISOString()).eq('owner', uid);
+      if (!await ask(`Annuler ta réservation (${when}) ?${who}`, 'Annuler la réservation')) return;
+      const { error } = await sb.from('reservations').delete().eq('kind', k).eq('start', d.toISOString()).eq('owner', uid);
       say(error ? 'Annulation impossible, réessaie.' : 'Réservation annulée.', !!error);
       return load();
     }
-    if (list.length >= machines) return say('Ce créneau est complet.', true);
-    if (!await ask(`Réserver le ${when} ?`, 'Réserver')) return;
+    if (list.length >= machines || plus(d, SLOT) <= new Date()) return ask(`${when} : complet ou passé.${who}`);
+    const name = $('name').value.trim();
+    if (!name) { say('Écris ton nom ou ton numéro de chambre avant de réserver.', true); return $('name').focus(); }
+    if (!await ask(`Réserver un ${when}, au nom de « ${name} » ?${who}`, 'Réserver')) return;
     const used = list.map(r => r.machine);
     const machine = Array.from({ length: machines }, (_, i) => i + 1).find(m => !used.includes(m));
-    const { error } = await sb.from('reservations').insert({ start: d.toISOString(), machine });
-    say(!error ? 'Réservé ! Lance ta machine à l\'heure et passe au sèche-linge 1h30 après.'
+    const { error } = await sb.from('reservations').insert({ kind: k, start: d.toISOString(), machine, name });
+    say(!error ? `Réservé ! ${KIND[k][0].toUpperCase() + KIND[k].slice(1)} à ${hm(d)}.`
       : error.code === '23505' ? 'Quelqu\'un vient de prendre ce créneau, choisis-en un autre.'
-      : error.code === '42501' ? `Tu as déjà ${maxPerWeek} réservations cette semaine (ou le créneau est passé).`
+      : error.code === '42501' ? `Tu as déjà ${maxPerWeek} réservations de ${KIND[k]} cette semaine (ou le créneau est passé).`
       : 'Réservation impossible, réessaie.', !!error);
     load();
   }
@@ -170,6 +188,7 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
       $('grid').outerHTML = '<div class="setup">L\'application n\'est pas encore reliée à sa base de données : remplis <b>config.js</b> (voir les instructions dans le fichier).</div>';
       return;
     }
+    render(); // grille vide tout de suite, remplie quand la base répond
     sb = supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
     let { data: { session } } = await sb.auth.getSession();
     if (!session) {
@@ -185,6 +204,8 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 
   $('prev').onclick = () => { offset--; load(); };
   $('next').onclick = () => { offset++; load(); };
+  document.querySelector('.tabs').onclick = e => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; render(); } };
+  $('name').oninput = e => { try { localStorage.setItem('laverie-nom', e.target.value.trim()); } catch (err) {} };
   $('grid').onclick = e => { const b = e.target.closest('button.c'); if (b && !b.disabled) tap(+b.dataset.t); };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && sb) load(); });
   setInterval(() => { if (!document.hidden && sb) load(); }, 60e3);
