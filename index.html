@@ -69,7 +69,7 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 </header>
 <main>
   <p id="msg" role="status"></p>
-  <div class="legend"><span><i style="background:var(--free)"></i>Libre</span><span><i style="background:var(--tic)"></i>Ta réservation</span><span><i style="background:var(--full)"></i>Complet</span></div>
+  <div class="legend"><span><i style="background:var(--free)"></i>Libre</span><span><i style="background:var(--tic)"></i>Ta réservation</span><span><i style="background:var(--full)"></i>Complet</span><span>Un créneau = 1h30 de lave-linge puis 1h30 de sèche-linge</span></div>
   <div class="grid" id="grid"></div>
 </main>
 <dialog id="dlg"><p id="dtext"></p><div class="row"><button id="dno">Retour</button><button id="dyes" class="go"></button></div></dialog>
@@ -80,7 +80,9 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
   const DAYS = ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
   const LONG = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
   const $ = id => document.getElementById(id);
-  const hh = h => String(h).padStart(2, '0') + 'h';
+  const SLOT = 90; // minutes : 1h30 de lavage, puis 1h30 de séchage sur le créneau suivant
+  const hm = d => d.getHours() + 'h' + String(d.getMinutes()).padStart(2, '0');
+  const plus = (d, min) => new Date(d.getTime() + min * 60e3);
   const fmt = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   const { machines, maxPerWeek } = CONFIG;
   const WEEKS_AHEAD = 3; // la base refuse au-delà de 4 semaines
@@ -88,7 +90,7 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 
   const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
   const monday = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7 + off * 7); return d; };
-  const slot = (mon, day, h) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + day, h);
+  const slot = (mon, day, min) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + day, 0, min);
 
   async function load() {
     const mon = monday(offset), next = monday(offset + 1);
@@ -115,15 +117,15 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
       const d = slot(mon, i, 0);
       return `<div class="dh${d.toDateString() === now.toDateString() ? ' today' : ''}">${n}<b>${d.getDate()}</b></div>`;
     }).join('');
-    for (let h = 0; h < 24; h++) {
-      html += `<div class="hr">${hh(h)}</div>`;
+    for (let min = 0; min < 24 * 60; min += SLOT) {
+      html += `<div class="hr">${hm(slot(mon, 0, min))}</div>`;
       for (let d = 0; d < 7; d++) {
-        const t = slot(mon, d, h), list = taken.get(t.getTime()) || [];
-        const end = t.getTime() + 3600e3, past = end <= now, isNow = t <= now && now < end;
+        const t = slot(mon, d, min), list = taken.get(t.getTime()) || [];
+        const end = plus(t, SLOT), past = end <= now, isNow = t <= now && now < end;
         const mine = list.some(r => r.owner === uid), free = machines - list.length;
         const cls = mine ? 'mine' : past ? 'past' : free <= 0 ? 'full' : '';
         const label = mine ? 'Toi' : past ? '' : free <= 0 ? 'Plein' : 'Réserver';
-        const aria = `${LONG[d]} ${t.getDate()} à ${hh(h)} : ${mine ? 'ta réservation' : past ? 'passé' : free <= 0 ? 'complet' : free + ' libre'}`;
+        const aria = `${LONG[d]} ${t.getDate()} à ${hm(t)} : ${mine ? 'ta réservation' : past ? 'passé' : free <= 0 ? 'complet' : free + ' libre'}`;
         html += `<button class="c ${cls}${isNow ? ' now' : ''}" data-t="${t.getTime()}" aria-label="${aria}"${past && !mine ? ' disabled' : ''}>${label}</button>`;
       }
     }
@@ -143,7 +145,7 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
 
   async function tap(t) {
     const d = new Date(t), list = taken.get(t) || [];
-    const when = `${LONG[(d.getDay() + 6) % 7]} ${fmt(d)}, ${hh(d.getHours())} – ${hh((d.getHours() + 1) % 24)}`;
+    const when = `${LONG[(d.getDay() + 6) % 7]} ${fmt(d)} : lavage ${hm(d)} – ${hm(plus(d, SLOT))}, puis séchage ${hm(plus(d, SLOT))} – ${hm(plus(d, 2 * SLOT))}`;
     const mine = list.find(r => r.owner === uid);
     if (mine) {
       if (!await ask(`Annuler ta réservation du ${when} ?`, 'Annuler la réservation')) return;
@@ -152,11 +154,11 @@ dialog button.go{background:var(--blue);color:var(--on-blue)}
       return load();
     }
     if (list.length >= machines) return say('Ce créneau est complet.', true);
-    if (!await ask(`Réserver une machine le ${when} ?`, 'Réserver')) return;
+    if (!await ask(`Réserver le ${when} ?`, 'Réserver')) return;
     const used = list.map(r => r.machine);
     const machine = Array.from({ length: machines }, (_, i) => i + 1).find(m => !used.includes(m));
     const { error } = await sb.from('reservations').insert({ start: d.toISOString(), machine });
-    say(!error ? 'Réservé ! Pense à y aller à l\'heure.'
+    say(!error ? 'Réservé ! Lance ta machine à l\'heure et passe au sèche-linge 1h30 après.'
       : error.code === '23505' ? 'Quelqu\'un vient de prendre ce créneau, choisis-en un autre.'
       : error.code === '42501' ? `Tu as déjà ${maxPerWeek} réservations cette semaine (ou le créneau est passé).`
       : 'Réservation impossible, réessaie.', !!error);
